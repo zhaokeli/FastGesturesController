@@ -44,6 +44,29 @@ let fg = {
             action: action,
             content: content
         };
+    },
+    activateTabByTitleKeyword: async function (keyword) {
+        try {
+            if (!keyword) return false;
+
+            const currentWindow = await chrome.windows.getCurrent();
+            const tabs = await chrome.tabs.query({ windowId: currentWindow.id });
+
+            const targetTab = tabs.find(tab =>
+                tab.title && tab.title.toLowerCase().includes(keyword.toLowerCase())
+            );
+
+            if (targetTab) {
+                await chrome.tabs.update(targetTab.id, { active: true });
+                await chrome.windows.update(currentWindow.id, { focused: true });
+                return true;
+            }
+
+            return false;
+        } catch (e) {
+            console.log(e);
+            return false;
+        }
     }
 
 };
