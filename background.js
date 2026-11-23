@@ -3,6 +3,41 @@ import './js/umd.min.js'
 import {fg} from './utils.js'
 
 let port = null;
+const RECONNECT_ALARM = 'fg-agent-reconnect';
+const RECONNECT_MAX_DELAY = 30000;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+let manualDisconnect = false;
+
+function clearReconnect() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    chrome.alarms.clear(RECONNECT_ALARM);
+}
+
+function scheduleReconnect() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+    }
+    // setTimeout 只覆盖 service worker 还活着的短时掉线，长掉线靠 alarm 兜底；连续失败按指数退避，避免死循环拉起进程
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!port) {
+            connectHost(false);
+        }
+    }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_DELAY);
+    chrome.alarms.create(RECONNECT_ALARM, {periodInMinutes: 0.5});
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === RECONNECT_ALARM && !port && !manualDisconnect) {
+        connectHost(false);
+    }
+});
+
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     if (chrome.runtime.lastError) {
         console.log(chrome.runtime.lastError)
@@ -16,6 +51,9 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
             sendConnStatus();
             break;
         case 'disconn':
+            // 用户主动断开，不要再自动重连
+            manualDisconnect = true;
+            clearReconnect();
             if (port) {
                 port.postMessage(fg.getMessageData('', 'exit'));
             }
@@ -78,6 +116,11 @@ async function sendConnStatus() {
 
 async function connectHost(force) {
 
+    manualDisconnect = false;
+    if (force) {
+        // 用户主动连接，重置退避
+        reconnectDelay = 1000;
+    }
     if (port && !force) {
         return
     }
@@ -88,10 +131,14 @@ async function connectHost(force) {
     // let port = chrome.runtime.connectNative(hostName);
     //updateResult("result1", "已连接");
     port = chrome.runtime.connectNative('com.fastgestures.agent');
-    port.onMessage.addListener(async function (response) {
+    const curPort = port;
+    clearReconnect();
+    curPort.onMessage.addListener(async function (response) {
         if (chrome.runtime.lastError) {
             console.log(chrome.runtime.lastError)
         }
+        // 能收到消息说明代理工作正常，重置退避
+        reconnectDelay = 1000;
         console.log("rev ", response);
 
         // 扩展脚本
@@ -162,7 +209,7 @@ async function connectHost(force) {
                     }
                     data['callkey'] = response['callkey'];
                     console.log('执行JS返回结果为: ', data);
-                    port.postMessage(data);
+                    port && port.postMessage(data);
                 }
             }
             //(injectionResults) => displaySearch(injectionResults[0].result)
@@ -172,15 +219,24 @@ async function connectHost(force) {
         return true;
 
     });
-    port.onDisconnect.addListener(function (response) {
+    curPort.onDisconnect.addListener(function (response) {
         if (chrome.runtime.lastError) {
             console.log(chrome.runtime.lastError)
+        }
+        // 旧连接的回调：port 已经指向新连接，别把它清掉
+        if (port !== curPort) {
+            return
         }
         console.log("disconnect", response);
         // port.postMessage({ text: "我的应用程序，您好！" });
         chrome.action.setIcon({path: 'icon/icon-disabled.png'});
         port = null;
         sendConnStatus();
+        if (manualDisconnect) {
+            clearReconnect();
+        } else {
+            scheduleReconnect();
+        }
     });
     await sendConnStatus();
     //port.postMessage({ text: "我的应用程序，您好！" });
