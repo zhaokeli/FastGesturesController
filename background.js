@@ -3,6 +3,10 @@ import './js/umd.min.js'
 import {fg} from './utils.js'
 
 let port = null;
+// 代理回报的版本与端口，断开后清空
+let agentInfo = null;
+// 本次连接建立时间，popup 用它算已连接时长
+let connectedAt = 0;
 const RECONNECT_ALARM = 'fg-agent-reconnect';
 const RECONNECT_MAX_DELAY = 30000;
 let reconnectTimer = null;
@@ -14,7 +18,8 @@ function clearReconnect() {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
     }
-    chrome.alarms.clear(RECONNECT_ALARM);
+    // 扩展刚改过 manifest 还没重新加载时 chrome.alarms 可能不存在，缺它不能连带重连一起崩掉
+    chrome.alarms?.clear(RECONNECT_ALARM);
 }
 
 function scheduleReconnect() {
@@ -29,14 +34,45 @@ function scheduleReconnect() {
         }
     }, reconnectDelay);
     reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_DELAY);
-    chrome.alarms.create(RECONNECT_ALARM, {periodInMinutes: 0.5});
+    chrome.alarms?.create(RECONNECT_ALARM, {periodInMinutes: 0.5});
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => {
+chrome.alarms?.onAlarm.addListener((alarm) => {
     if (alarm.name === RECONNECT_ALARM && !port && !manualDisconnect) {
         connectHost(false);
     }
 });
+
+function buildStatus() {
+    return {
+        action: 'status',
+        isConn: !!port,
+        extVersion: chrome.runtime.getManifest().version,
+        info: agentInfo,
+        connectedAt: connectedAt,
+    };
+}
+
+function broadcastStatus() {
+    // popup 没打开时没有接收方，lastError 属正常情况
+    chrome.runtime.sendMessage(buildStatus(), function () {
+        if (chrome.runtime.lastError) {
+            console.log(chrome.runtime.lastError);
+        }
+    });
+}
+
+function requestAgentInfo() {
+    if (!port) {
+        return;
+    }
+    try {
+        port.postMessage(fg.getMessageData('', 'info'));
+    } catch (e) {
+        // 端口刚好断开时 postMessage 会抛异常，重连后会重新问
+        console.log(e);
+    }
+}
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     if (chrome.runtime.lastError) {
@@ -49,6 +85,10 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     switch (message.action) {
         case 'checkstatus':
             sendConnStatus();
+            // popup 打开时信息还没拿到就再问一次代理
+            if (!agentInfo) {
+                requestAgentInfo();
+            }
             break;
         case 'disconn':
             // 用户主动断开，不要再自动重连
@@ -90,25 +130,13 @@ function injectPageScript(payload) {
 
 async function sendConnStatus() {
     try {
-        let isConn = !!port;
+        const isConn = !!port;
         chrome.action.setIcon({path: isConn ? 'icon/icon48.png' : 'icon/icon-disabled.png'}).then((result) => {
             console.log(result)
         }, (err) => {
             console.log(err);
         });
-        const tab = await fg.getCurrentTab()
-        if (!tab) {
-            return
-        }
-        chrome.runtime.sendMessage({tabId: tab.id, action: 'status', isConn: isConn}, function (response) {
-            // 下面得判断下(访问下),否则会一直报
-            //Unchecked runtime.lastError: A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received
-            if (chrome.runtime.lastError) {
-                console.log(chrome.runtime.lastError)
-            }
-            console.log(response);
-        });
-
+        broadcastStatus();
     } catch (e) {
         console.log(e)
     }
@@ -132,6 +160,8 @@ async function connectHost(force) {
     //updateResult("result1", "已连接");
     port = chrome.runtime.connectNative('com.fastgestures.agent');
     const curPort = port;
+    connectedAt = Date.now();
+    agentInfo = null;
     clearReconnect();
     curPort.onMessage.addListener(async function (response) {
         if (chrome.runtime.lastError) {
@@ -140,6 +170,13 @@ async function connectHost(force) {
         // 能收到消息说明代理工作正常，重置退避
         reconnectDelay = 1000;
         console.log("rev ", response);
+
+        // 代理回报的主程序版本、代理版本与监听端口
+        if (response.action === 'info') {
+            agentInfo = response.content || null;
+            broadcastStatus();
+            return true;
+        }
 
         // 扩展脚本
         if (response.action === 'script_ex') {
@@ -231,6 +268,8 @@ async function connectHost(force) {
         // port.postMessage({ text: "我的应用程序，您好！" });
         chrome.action.setIcon({path: 'icon/icon-disabled.png'});
         port = null;
+        agentInfo = null;
+        connectedAt = 0;
         sendConnStatus();
         if (manualDisconnect) {
             clearReconnect();
@@ -238,6 +277,8 @@ async function connectHost(force) {
             scheduleReconnect();
         }
     });
+    // 连接建立后主动问一次信息，旧版代理不认这条消息，popup 会显示未知
+    requestAgentInfo();
     await sendConnStatus();
     //port.postMessage({ text: "我的应用程序，您好！" });
 

@@ -59,6 +59,29 @@
 		.status-text.disconn {
 			color: red;
 		}
+
+		.info-list {
+			margin-top: 10px;
+			padding-top: 8px;
+			border-top: 1px solid #eee;
+			font-size: 12px;
+		}
+
+		.info-row {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			padding: 3px 0;
+		}
+
+		.info-label {
+			color: #888;
+		}
+
+		.info-value {
+			color: #333;
+			font-family: Consolas, "Courier New", monospace;
+		}
 	</style>
 </head>
 
@@ -74,6 +97,32 @@
 			</div>
 		</div>
 
+		<div class="info-list" id="info-list" style="display: none;">
+			<div class="info-row">
+				<span class="info-label">FastGestures 版本</span>
+				<span class="info-value" id="info-host">-</span>
+			</div>
+			<div class="info-row">
+				<span class="info-label">代理版本</span>
+				<span class="info-value" id="info-agent">-</span>
+			</div>
+			<div class="info-row">
+				<span class="info-label">扩展版本</span>
+				<span class="info-value" id="info-ext">-</span>
+			</div>
+			<div class="info-row">
+				<span class="info-label">代理端口</span>
+				<span class="info-value" id="info-port">-</span>
+			</div>
+			<div class="info-row">
+				<span class="info-label">连接时间</span>
+				<span class="info-value" id="info-time">-</span>
+			</div>
+			<div class="info-row">
+				<span class="info-label">连接时长</span>
+				<span class="info-value" id="info-duration">-</span>
+			</div>
+		</div>
 	</div>
 </body>
 

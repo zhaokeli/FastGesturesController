@@ -1,8 +1,11 @@
+let currentStatus = null;
+let durationTimer = null;
+
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     console.log(message, sender, sendResponse);
     switch (message.action) {
         case 'status':
-            updateConnStatus(message.isConn)
+            renderStatus(message);
             break;
 
         default:
@@ -27,6 +30,72 @@ function updateConnStatus(isConnn) {
 
 function showElement(id, isShow) {
     document.getElementById(id).style.display = isShow ? 'block' : 'none';
+}
+
+function pad2(n) {
+    return String(n).padStart(2, '0');
+}
+
+function formatVersion(version, exeName) {
+    if (!version) {
+        return '未知';
+    }
+    // 调试版主程序是 FastGestures_d.exe
+    return exeName === 'FastGestures_d.exe' ? version + '（调试版）' : version;
+}
+
+function formatTime(ts) {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
+        + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function formatDuration(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+}
+
+function stopDuration() {
+    if (durationTimer) {
+        clearInterval(durationTimer);
+        durationTimer = null;
+    }
+}
+
+function startDuration() {
+    stopDuration();
+    durationTimer = setInterval(function () {
+        if (currentStatus && currentStatus.connectedAt) {
+            document.getElementById('info-duration').textContent = formatDuration(Date.now() - currentStatus.connectedAt);
+        }
+    }, 1000);
+}
+
+function renderStatus(status) {
+    currentStatus = status;
+    updateConnStatus(status.isConn);
+
+    const list = document.getElementById('info-list');
+    if (!status.isConn) {
+        list.style.display = 'none';
+        stopDuration();
+        return;
+    }
+
+    const info = status.info || {};
+    list.style.display = 'block';
+    document.getElementById('info-host').textContent = formatVersion(info.host, info.host_exe);
+    document.getElementById('info-agent').textContent = info.agent || '未知（旧版代理）';
+    document.getElementById('info-ext').textContent = status.extVersion || '-';
+    document.getElementById('info-port').textContent = info.port ? info.port : '-';
+    document.getElementById('info-time').textContent = status.connectedAt ? formatTime(status.connectedAt) : '-';
+    document.getElementById('info-duration').textContent = status.connectedAt
+        ? formatDuration(Date.now() - status.connectedAt)
+        : '-';
+    startDuration();
 }
 
 function checkStatus() {
@@ -85,4 +154,3 @@ document.addEventListener('DOMContentLoaded', function () {
 
     return true;
 });
-
