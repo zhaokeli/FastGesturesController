@@ -90,6 +90,10 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
                 requestAgentInfo();
             }
             break;
+        case 'refreshinfo':
+            // popup 定时刷新用，注册状态随时可能被心跳改写
+            requestAgentInfo();
+            break;
         case 'disconn':
             // 用户主动断开，不要再自动重连
             manualDisconnect = true;

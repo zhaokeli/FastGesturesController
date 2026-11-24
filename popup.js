@@ -1,5 +1,7 @@
 let currentStatus = null;
 let durationTimer = null;
+// 代理每 5 秒心跳一次刷新注册状态，popup 打开期间按这个间隔重取，否则开着弹窗看不到状态变化
+const REFRESH_INTERVAL_MS = 3000;
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     console.log(message, sender, sendResponse);
@@ -50,6 +52,26 @@ function formatTime(ts) {
         + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
+function renderRegistered(rawInfo) {
+    const el = document.getElementById('info-registered');
+    if (!rawInfo) {
+        el.textContent = '-';
+        el.className = 'info-value';
+        el.title = '';
+        return;
+    }
+    // 旧版代理没有这个字段，别把它当成「未注册」
+    if (typeof rawInfo.registered !== 'boolean') {
+        el.textContent = '未知（旧版代理）';
+        el.className = 'info-value';
+        el.title = '';
+        return;
+    }
+    el.textContent = rawInfo.registered ? '已注册' : '未注册';
+    el.className = rawInfo.registered ? 'info-value ok' : 'info-value err';
+    el.title = rawInfo.registered ? '' : 'FastGestures 主程序未运行，或未接受该代理的报到';
+}
+
 function formatDuration(ms) {
     const total = Math.max(0, Math.floor(ms / 1000));
     const h = Math.floor(total / 3600);
@@ -88,6 +110,7 @@ function renderStatus(status) {
     const info = status.info || {};
     list.style.display = 'block';
     document.getElementById('info-host').textContent = formatVersion(info.host, info.host_exe);
+    renderRegistered(status.info);
     document.getElementById('info-agent').textContent = info.agent || '未知（旧版代理）';
     document.getElementById('info-ext').textContent = status.extVersion || '-';
     document.getElementById('info-port').textContent = info.port ? info.port : '-';
@@ -112,6 +135,13 @@ function checkStatus() {
 document.addEventListener('DOMContentLoaded', function () {
     // 初始化时检查下状态
     checkStatus();
+    setInterval(function () {
+        chrome.runtime.sendMessage({ action: 'refreshinfo' }, function () {
+            if (chrome.runtime.lastError) {
+                console.log(chrome.runtime.lastError);
+            }
+        });
+    }, REFRESH_INTERVAL_MS);
     document.querySelector('#conn').addEventListener('click', function () {
         // 给bg.js发消息
         chrome.runtime.sendMessage({ action: 'conn' }, function (response) {
