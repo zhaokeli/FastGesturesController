@@ -85,8 +85,8 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     switch (message.action) {
         case 'checkstatus':
             sendConnStatus();
-            // popup 打开时信息还没拿到就再问一次代理
-            if (!agentInfo) {
+            // 信息没拿到、或上次回来时端口还是 0（早于代理 bind 完成）就再问一次
+            if (!agentInfo || !agentInfo.port) {
                 requestAgentInfo();
             }
             break;
