@@ -67,6 +67,18 @@
 			font-size: 12px;
 		}
 
+		.info-group + .info-group {
+			margin-top: 8px;
+			padding-top: 6px;
+			border-top: 1px solid #eee;
+		}
+
+		.info-title {
+			color: #333;
+			font-weight: 600;
+			padding: 2px 0 4px;
+		}
+
 		.info-row {
 			display: flex;
 			justify-content: space-between;
@@ -106,33 +118,47 @@
 		</div>
 
 		<div class="info-list" id="info-list" style="display: none;">
-			<div class="info-row">
-				<span class="info-label">FastGestures 版本</span>
-				<span class="info-value" id="info-host">-</span>
+			<div class="info-group">
+				<div class="info-title">客户端信息</div>
+				<div class="info-row">
+					<span class="info-label">FG版本</span>
+					<span class="info-value" id="info-fg">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">Api端口</span>
+					<span class="info-value" id="info-api-port">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">连接时间</span>
+					<span class="info-value" id="info-client-time">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">连接时长</span>
+					<span class="info-value" id="info-client-duration">-</span>
+				</div>
 			</div>
-			<div class="info-row">
-				<span class="info-label">注册状态</span>
-				<span class="info-value" id="info-registered">-</span>
-			</div>
-			<div class="info-row">
-				<span class="info-label">代理版本</span>
-				<span class="info-value" id="info-agent">-</span>
-			</div>
-			<div class="info-row">
-				<span class="info-label">扩展版本</span>
-				<span class="info-value" id="info-ext">-</span>
-			</div>
-			<div class="info-row">
-				<span class="info-label">代理端口</span>
-				<span class="info-value" id="info-port">-</span>
-			</div>
-			<div class="info-row">
-				<span class="info-label">连接时间</span>
-				<span class="info-value" id="info-time">-</span>
-			</div>
-			<div class="info-row">
-				<span class="info-label">连接时长</span>
-				<span class="info-value" id="info-duration">-</span>
+			<div class="info-group">
+				<div class="info-title">扩展/代理信息</div>
+				<div class="info-row">
+					<span class="info-label">代理版本</span>
+					<span class="info-value" id="info-agent">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">扩展版本</span>
+					<span class="info-value" id="info-ext">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">代理端口</span>
+					<span class="info-value" id="info-port">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">连接时间</span>
+					<span class="info-value" id="info-time">-</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">连接时长</span>
+					<span class="info-value" id="info-duration">-</span>
+				</div>
 			</div>
 		</div>
 	</div>

@@ -46,30 +46,47 @@ function formatVersion(version, exeName) {
     return exeName === 'FastGestures_d.exe' ? version + '（调试版）' : version;
 }
 
+// 代理版本取自 exe 文件版本（四段），扩展版本取自 manifest（可能只有两段），统一成三段显示
+function formatSemver(version) {
+    if (!version) {
+        return '-';
+    }
+    const parts = String(version).split('.');
+    while (parts.length < 3) {
+        parts.push('0');
+    }
+    return parts.slice(0, 3).join('.');
+}
+
 function formatTime(ts) {
     const d = new Date(ts);
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
         + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-function renderRegistered(rawInfo) {
-    const el = document.getElementById('info-registered');
-    if (!rawInfo) {
-        el.textContent = '-';
-        el.className = 'info-value';
-        el.title = '';
+function renderClientInfo(info) {
+    document.getElementById('info-fg').textContent = formatVersion(info.fg_version || info.host, info.host_exe);
+    document.getElementById('info-api-port').textContent = info.api_port > 0 ? String(info.api_port) : '-';
+
+    const timeEl = document.getElementById('info-client-time');
+    const durationEl = document.getElementById('info-client-duration');
+    // 旧版主程序/代理没有 registered_at，只有拿到注册时刻才能算时长
+    if (info.registered === false) {
+        timeEl.textContent = '未注册';
+        timeEl.className = 'info-value err';
+        timeEl.title = 'FastGestures 主程序未运行，或未接受该代理的报到';
+        durationEl.textContent = '-';
         return;
     }
-    // 旧版代理没有这个字段，别把它当成「未注册」
-    if (typeof rawInfo.registered !== 'boolean') {
-        el.textContent = '未知（旧版代理）';
-        el.className = 'info-value';
-        el.title = '';
+    timeEl.className = 'info-value';
+    timeEl.title = '';
+    if (!info.registered_at) {
+        timeEl.textContent = '-';
+        durationEl.textContent = '-';
         return;
     }
-    el.textContent = rawInfo.registered ? '已注册' : '未注册';
-    el.className = rawInfo.registered ? 'info-value ok' : 'info-value err';
-    el.title = rawInfo.registered ? '' : 'FastGestures 主程序未运行，或未接受该代理的报到';
+    timeEl.textContent = formatTime(info.registered_at);
+    durationEl.textContent = formatDuration(Date.now() - info.registered_at);
 }
 
 function formatDuration(ms) {
@@ -90,7 +107,15 @@ function stopDuration() {
 function startDuration() {
     stopDuration();
     durationTimer = setInterval(function () {
-        if (currentStatus && currentStatus.connectedAt) {
+        if (!currentStatus || !currentStatus.isConn) {
+            return;
+        }
+        const info = currentStatus.info || {};
+        // 未注册或没有注册时刻时保持渲染时的文案，不要跳成负数
+        if (info.registered !== false && info.registered_at) {
+            document.getElementById('info-client-duration').textContent = formatDuration(Date.now() - info.registered_at);
+        }
+        if (currentStatus.connectedAt) {
             document.getElementById('info-duration').textContent = formatDuration(Date.now() - currentStatus.connectedAt);
         }
     }, 1000);
@@ -109,10 +134,9 @@ function renderStatus(status) {
 
     const info = status.info || {};
     list.style.display = 'block';
-    document.getElementById('info-host').textContent = formatVersion(info.host, info.host_exe);
-    renderRegistered(status.info);
-    document.getElementById('info-agent').textContent = info.agent || '未知（旧版代理）';
-    document.getElementById('info-ext').textContent = status.extVersion || '-';
+    renderClientInfo(info);
+    document.getElementById('info-agent').textContent = info.agent ? formatSemver(info.agent) : '未知（旧版代理）';
+    document.getElementById('info-ext').textContent = formatSemver(status.extVersion);
     document.getElementById('info-port').textContent = info.port ? info.port : '-';
     document.getElementById('info-time').textContent = status.connectedAt ? formatTime(status.connectedAt) : '-';
     document.getElementById('info-duration').textContent = status.connectedAt
