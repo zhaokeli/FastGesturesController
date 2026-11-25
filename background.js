@@ -131,6 +131,23 @@ function injectPageScript(payload) {
     }
 }
 
+// 只要收到 script 就必须回包：代理在等这一个 callkey，不回包它只能等到超时（曾经表现为 /runjs 返回 200 + 空 body）
+function replyToAgent(response, content) {
+    const data = fg.getMessageData(content, 'return');
+    data['callkey'] = response['callkey'];
+    console.log('执行JS返回结果为: ', data);
+    if (!port) {
+        console.log('扩展与代理的连接已断开，丢弃回包');
+        return;
+    }
+    try {
+        port.postMessage(data);
+    } catch (e) {
+        // 端口刚好断开时 postMessage 会抛异常，重连后代理会重新下发
+        console.log(e);
+    }
+}
+
 
 async function sendConnStatus() {
     try {
@@ -182,14 +199,20 @@ async function connectHost(force) {
             return true;
         }
 
-        // 扩展脚本
+        // 扩展脚本：脚本在 SW 里跑，异常也要回包，否则等返回值的调用方只能等到超时
         if (response.action === 'script_ex') {
             try {
                 this.fg = fg;
-                evalCore.getEvalInstance(this)(response.content);
+                const ret = evalCore.getEvalInstance(this)(response.content);
+                // eval 返回 Promise 时异常是异步抛的，同步 catch 接不到
+                if (ret && typeof ret.then === 'function') {
+                    ret.then(() => replyToAgent(response, ''), (e) => replyToAgent(response, (e && e.message) || String(e)));
+                } else {
+                    replyToAgent(response, '');
+                }
             } catch (e) {
                 console.log(e);
-
+                replyToAgent(response, (e && e.message) || String(e));
             }
             return true;
         }
@@ -201,60 +224,54 @@ async function connectHost(force) {
             return true;
         }
 
-        const tab = await fg.getCurrentTab()
-        if (!tab) {
-            return true;
-        }
         if (!response.content) {
+            replyToAgent(response, 'script content is empty');
             return true;
         }
-        let scriptContent = response.content;
-        chrome.scripting.executeScript(
-            {
-                target: {tabId: tab.id},
-                func: injectPageScript,
-                args: [scriptContent],
-            },
-            // function (result) {
-            // 	console.log('Result = ' + result);
-            // 	port.postMessage({ text: result[0].result + (new Date()).getTime() });
-            // }
-            (injectionResults) => {
-                if (chrome.runtime.lastError) {
-                    console.log(chrome.runtime.lastError)
-                }
-                let data = {};
-                try {
 
-                    if (!injectionResults) {
-                        data = fg.getMessageData('', 'return');
-                        return;
+        let tab = null;
+        try {
+            tab = await fg.getCurrentTab();
+        } catch (e) {
+            console.log(e);
+        }
+        if (!tab) {
+            replyToAgent(response, '没有找到可执行脚本的标签页，请确认浏览器窗口未最小化');
+            return true;
+        }
+        try {
+            chrome.scripting.executeScript(
+                {
+                    target: {tabId: tab.id},
+                    func: injectPageScript,
+                    args: [response.content],
+                },
+                (injectionResults) => {
+                    let content = '';
+                    try {
+                        if (!injectionResults || !injectionResults.length) {
+                            // 读一次抑制 Unchecked runtime.lastError，顺便把真实原因带回去
+                            content = 'executeScript 没有返回结果：' + (chrome.runtime.lastError?.message || '页面不允许注入脚本');
+                        } else {
+                            const result = injectionResults[0].result;
+                            // 脚本本来就没有返回值是正常情况，保持空串，不要伪造成报错
+                            content = (result === undefined) ? '' : result;
+                        }
+                    } catch (e) {
+                        content = e.message;
                     }
-                    //console.log(injectionResults);
-                    //for (const frameResult of injectionResults) {
-                    //console.log('返回值为:', injectionResults);
-                    // 	console.log('Result = ' + result);
-                    //let content = encodeURIComponent((injectionResults[0].result));
-                    let content = injectionResults[0].result;
-                    data = fg.getMessageData(content, 'return');
-                    //}
-                } catch (e) {
-                    if (port) {
-                        data = fg.getMessageData(e.message, 'return');
-                    } else {
-                        console.log(e.message);
+                    if (content === 'evalCore is not defined') {
+                        content = '请刷新当前标签页后重试! :(';
                     }
-                } finally {
-                    if (data.content === 'evalCore is not defined') {
-                        data.content = '请刷新当前标签页后重试! :(';
-                    }
-                    data['callkey'] = response['callkey'];
-                    console.log('执行JS返回结果为: ', data);
-                    port && port.postMessage(data);
+                    replyToAgent(response, content);
                 }
-            }
-            //(injectionResults) => displaySearch(injectionResults[0].result)
-        );
+                //(injectionResults) => displaySearch(injectionResults[0].result)
+            );
+        } catch (e) {
+            // executeScript 自身抛异常（权限缺失、tabId 已失效等）时回调不会来，必须在这里补回包
+            console.log(e);
+            replyToAgent(response, (e && e.message) || String(e));
+        }
 
 
         return true;
