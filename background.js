@@ -54,11 +54,9 @@ function buildStatus() {
 }
 
 function broadcastStatus() {
-    // popup 没打开时没有接收方，lastError 属正常情况
+    // popup 没打开时没有接收方，lastError 属正常情况，读一次抑制告警即可
     chrome.runtime.sendMessage(buildStatus(), function () {
-        if (chrome.runtime.lastError) {
-            console.log(chrome.runtime.lastError);
-        }
+        void chrome.runtime.lastError;
     });
 }
 
@@ -70,15 +68,12 @@ function requestAgentInfo() {
         port.postMessage(fg.getMessageData('', 'info'));
     } catch (e) {
         // 端口刚好断开时 postMessage 会抛异常，重连后会重新问
-        console.log(e);
+        console.error('[FG] 询问代理信息失败', e);
     }
 }
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
-    if (chrome.runtime.lastError) {
-        console.log(chrome.runtime.lastError)
-    }
-    console.log(message);
+    // 只有脚本执行相关的日志进控制台，其余（refreshinfo/checkstatus 这类高频消息）静默
     // 给popup回应消息
     //sendResponse('这是bg.js给的返回值');
     //连接主机代理
@@ -132,19 +127,23 @@ function injectPageScript(payload) {
 }
 
 // 只要收到 script 就必须回包：代理在等这一个 callkey，不回包它只能等到超时（曾经表现为 /runjs 返回 200 + 空 body）
-function replyToAgent(response, content) {
+function replyToAgent(response, content, isError) {
     const data = fg.getMessageData(content, 'return');
     data['callkey'] = response['callkey'];
-    console.log('执行JS返回结果为: ', data);
+    if (isError) {
+        console.error('[FG] 脚本报错:', content, 'callkey=', response['callkey']);
+    } else {
+        console.log('[FG] 脚本返回值:', content === '' ? '(无返回值)' : content, 'callkey=', response['callkey']);
+    }
     if (!port) {
-        console.log('扩展与代理的连接已断开，丢弃回包');
+        console.warn('[FG] 代理已断开，丢弃回包', response['callkey']);
         return;
     }
     try {
         port.postMessage(data);
     } catch (e) {
         // 端口刚好断开时 postMessage 会抛异常，重连后代理会重新下发
-        console.log(e);
+        console.error('[FG] 回包发送失败', e);
     }
 }
 
@@ -152,14 +151,12 @@ function replyToAgent(response, content) {
 async function sendConnStatus() {
     try {
         const isConn = !!port;
-        chrome.action.setIcon({path: isConn ? 'icon/icon48.png' : 'icon/icon-disabled.png'}).then((result) => {
-            console.log(result)
-        }, (err) => {
-            console.log(err);
+        chrome.action.setIcon({path: isConn ? 'icon/icon48.png' : 'icon/icon-disabled.png'}).catch((err) => {
+            console.error('[FG] 更新扩展图标失败', err);
         });
         broadcastStatus();
     } catch (e) {
-        console.log(e)
+        console.error('[FG] 广播连接状态失败', e);
     }
 }
 
@@ -185,12 +182,8 @@ async function connectHost(force) {
     agentInfo = null;
     clearReconnect();
     curPort.onMessage.addListener(async function (response) {
-        if (chrome.runtime.lastError) {
-            console.log(chrome.runtime.lastError)
-        }
         // 能收到消息说明代理工作正常，重置退避
         reconnectDelay = 1000;
-        console.log("rev ", response);
 
         // 代理回报的主程序版本、代理版本与监听端口
         if (response.action === 'info') {
@@ -201,18 +194,18 @@ async function connectHost(force) {
 
         // 扩展脚本：脚本在 SW 里跑，异常也要回包，否则等返回值的调用方只能等到超时
         if (response.action === 'script_ex') {
+            console.log('[FG] 执行后台脚本:', response.content, 'callkey=', response['callkey']);
             try {
                 this.fg = fg;
                 const ret = evalCore.getEvalInstance(this)(response.content);
                 // eval 返回 Promise 时异常是异步抛的，同步 catch 接不到
                 if (ret && typeof ret.then === 'function') {
-                    ret.then(() => replyToAgent(response, ''), (e) => replyToAgent(response, (e && e.message) || String(e)));
+                    ret.then(() => replyToAgent(response, ''), (e) => replyToAgent(response, (e && e.message) || String(e), true));
                 } else {
                     replyToAgent(response, '');
                 }
             } catch (e) {
-                console.log(e);
-                replyToAgent(response, (e && e.message) || String(e));
+                replyToAgent(response, (e && e.message) || String(e), true);
             }
             return true;
         }
@@ -225,18 +218,19 @@ async function connectHost(force) {
         }
 
         if (!response.content) {
-            replyToAgent(response, 'script content is empty');
+            replyToAgent(response, 'script content is empty', true);
             return true;
         }
 
+        console.log('[FG] 执行页面脚本:', response.content, 'callkey=', response['callkey']);
         let tab = null;
         try {
             tab = await fg.getCurrentTab();
         } catch (e) {
-            console.log(e);
+            console.error('[FG] 获取当前标签页失败', e);
         }
         if (!tab) {
-            replyToAgent(response, '没有找到可执行脚本的标签页，请确认浏览器窗口未最小化');
+            replyToAgent(response, '没有找到可执行脚本的标签页，请确认浏览器窗口未最小化', true);
             return true;
         }
         try {
@@ -248,8 +242,10 @@ async function connectHost(force) {
                 },
                 (injectionResults) => {
                     let content = '';
+                    let isError = false;
                     try {
                         if (!injectionResults || !injectionResults.length) {
+                            isError = true;
                             // 读一次抑制 Unchecked runtime.lastError，顺便把真实原因带回去
                             content = 'executeScript 没有返回结果：' + (chrome.runtime.lastError?.message || '页面不允许注入脚本');
                         } else {
@@ -258,19 +254,20 @@ async function connectHost(force) {
                             content = (result === undefined) ? '' : result;
                         }
                     } catch (e) {
+                        isError = true;
                         content = e.message;
                     }
                     if (content === 'evalCore is not defined') {
+                        isError = true;
                         content = '请刷新当前标签页后重试! :(';
                     }
-                    replyToAgent(response, content);
+                    replyToAgent(response, content, isError);
                 }
                 //(injectionResults) => displaySearch(injectionResults[0].result)
             );
         } catch (e) {
             // executeScript 自身抛异常（权限缺失、tabId 已失效等）时回调不会来，必须在这里补回包
-            console.log(e);
-            replyToAgent(response, (e && e.message) || String(e));
+            replyToAgent(response, (e && e.message) || String(e), true);
         }
 
 
@@ -278,14 +275,12 @@ async function connectHost(force) {
 
     });
     curPort.onDisconnect.addListener(function (response) {
-        if (chrome.runtime.lastError) {
-            console.log(chrome.runtime.lastError)
-        }
         // 旧连接的回调：port 已经指向新连接，别把它清掉
         if (port !== curPort) {
+            void chrome.runtime.lastError;
             return
         }
-        console.log("disconnect", response);
+        console.warn('[FG] 与代理连接断开', chrome.runtime.lastError?.message || '');
         // port.postMessage({ text: "我的应用程序，您好！" });
         chrome.action.setIcon({path: 'icon/icon-disabled.png'});
         port = null;
@@ -308,6 +303,4 @@ async function connectHost(force) {
 
 
 //首次连接
-connectHost().then(r => {
-    console.log(r)
-});
+connectHost().catch((e) => console.error('[FG] 首次连接代理失败', e));

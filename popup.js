@@ -4,13 +4,14 @@ let durationTimer = null;
 const REFRESH_INTERVAL_MS = 3000;
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
-    console.log(message, sender, sendResponse);
     switch (message.action) {
         case 'status':
             renderStatus(message);
             break;
 
         default:
+            // 只留未知消息，status 是 3 秒一次的高频广播，打出来会刷满控制台
+            console.log(message, sender, sendResponse);
             break;
     }
     sendResponse()
